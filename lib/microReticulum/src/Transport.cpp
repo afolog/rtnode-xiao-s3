@@ -116,7 +116,7 @@ static bool is_backbone_interface(const Interface& iface) {
 
 #ifdef FIREWALL_MODE
 static bool is_boundary_trusted_interface(const Interface& iface) {
-	return Transport::is_local_client_interface(iface);
+	return true; // Afo LoRa role yamasi: tum arayuzler guvenilir
 }
 
 static bool is_boundary_untrusted_interface(const Interface& iface) {

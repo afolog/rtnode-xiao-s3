@@ -29,6 +29,8 @@
 #include <Transport.h>
 #include <Reticulum.h>
 #include <Cryptography/HKDF.h>
+#define AFO_YUKSEKLIK 0.0 // Discovery height in metres (edit for your site; sent only when a location is set)
+#include <SHA256.h> // Afo uyumlu damga
 #include <Log.h>
 #include <math.h>
 #include <string.h>
@@ -77,14 +79,14 @@ extern char     rtc_node_hash_hex[33];
 
 // Defaults — must match Reticulum's interface-announcer defaults so the
 // stamp validates against the on-network handler (RNS/Discovery.py).
-#define ADV_DEFAULT_STAMP_COST      14
-#define ADV_WORKBLOCK_EXPAND_ROUNDS 20
+#define ADV_DEFAULT_STAMP_COST      16 // Afo: RNS 1.6 = 16
+#define ADV_WORKBLOCK_EXPAND_ROUNDS 20 // Afo uyumlu damga
 #define ADV_STAMP_SIZE              32 /* SHA-256 / HASHLENGTH/8 */
 
 // Default announce interval matches RNS Reticulum.py's discoverable-interface
 // fallback when announce_interval is not specified (6 hours). LoRa airtime
 // is precious; this is intentionally conservative.
-#define ADV_DEFAULT_ANNOUNCE_INTERVAL_S (6UL * 60UL * 60UL)
+#define ADV_DEFAULT_ANNOUNCE_INTERVAL_S (30UL * 60UL) // Afo: 30 dk
 // Initial delay after boot before the first announce — gives the radio,
 // transport and any TCP backbone time to come up.
 #define ADV_INITIAL_DELAY_MS            (60UL * 1000UL)
@@ -284,19 +286,19 @@ static bool advertise_generate_stamp(const RNS::Bytes& workblock,
     // result against this threshold by counting leading zero bits.
     const uint32_t leading_zero_bits_required = cost;
 
+    SHA256 afo_base; afo_base.update(workblock.data(), workblock.size()); // Afo: ara durum
     uint32_t round = 0;
     while (true) {
         RNS::Bytes candidate = RNS::Cryptography::random(ADV_STAMP_SIZE);
 
-        RNS::Bytes hash_input;
-        hash_input.append(workblock);
-        hash_input.append(candidate);
-        RNS::Bytes h = RNS::Identity::full_hash(hash_input);
+        SHA256 afo_c = afo_base;
+        afo_c.update(candidate.data(), candidate.size());
+        uint8_t afo_h[32]; afo_c.finalize(afo_h, 32);
 
         // Count leading zero bits.
         uint32_t lz = 0;
-        const uint8_t* hp = h.data();
-        size_t hsize = h.size();
+        const uint8_t* hp = afo_h;
+        size_t hsize = 32;
         for (size_t i = 0; i < hsize && lz < leading_zero_bits_required; ++i) {
             uint8_t byte = hp[i];
             if (byte == 0) {
@@ -388,15 +390,16 @@ static RNS::Bytes advertise_build_info() {
         if (firewall_state.advert_jitter && advertise_destination) {
             advertise_apply_jitter(adv_lat, adv_lon, advertise_destination.hash());
         }
+        bool afo_konum = (firewall_state.advert_lat != 0.0 || firewall_state.advert_lon != 0.0); // Afo konum yamasi
         adv_mp_key(packed, ADV_FIELD_LATITUDE);
-        adv_mp_float64(packed, adv_lat);
+        if (afo_konum) adv_mp_float64(packed, adv_lat); else adv_mp_byte(packed, 0xc0);
         adv_mp_key(packed, ADV_FIELD_LONGITUDE);
-        adv_mp_float64(packed, adv_lon);
+        if (afo_konum) adv_mp_float64(packed, adv_lon); else adv_mp_byte(packed, 0xc0);
     }
 
-    // HEIGHT (float64) — not configurable yet; default to 0 metres.
+    // HEIGHT — Afo: konum yoksa nil
     adv_mp_key(packed, ADV_FIELD_HEIGHT);
-    adv_mp_float64(packed, 0.0);
+    if (firewall_state.advert_lat != 0.0 || firewall_state.advert_lon != 0.0) adv_mp_float64(packed, AFO_YUKSEKLIK); else adv_mp_byte(packed, 0xc0);
 
     // RNodeInterface-specific radio parameters (per Discovery.py:144-148).
     adv_mp_key(packed, ADV_FIELD_FREQUENCY);
@@ -437,7 +440,7 @@ static void advertise_send_announce() {
     }
 
     if (need_pow) {
-        RNS::verbose("[Advertise] Generating workblock + stamp (cost=14, this may take a few seconds)");
+        RNS::verbose("[Advertise] Generating workblock + stamp (uyumlu hizli damga)");
         RNS::Bytes workblock = advertise_stamp_workblock(infohash);
         if (!advertise_generate_stamp(workblock, ADV_DEFAULT_STAMP_COST, stamp)) {
             RNS::error("[Advertise] Stamp generation failed; skipping announce");

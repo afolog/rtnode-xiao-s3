@@ -1,5 +1,7 @@
 # RTNode-Reticulum Transport Node 
 
+> **Seeed XIAO ESP32-S3 + Wio-SX1262 users:** see [XIAO_S3.md](XIAO_S3.md) for tested fixes (radio, split packets, LoRa relaying, power-bank boot, own Wi-Fi AP, Wi-Fi sleep, fast discovery stamp). Türkçe açıklama da içinde.
+
 A custom firmware for the that operates as a **Transport Node** — in Boundry mode only and bridging a local LoRa radio network with a remote TCP/IP backbone (such as [rmap.world](https://rmap.world)) over WiFi.
 
 The following devices are currently supported with Transport Node Boundary operations.

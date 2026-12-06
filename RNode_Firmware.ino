@@ -79,6 +79,8 @@ volatile uint16_t current_packet_start = 0;
 volatile bool serial_buffering = false;
 static uint8_t last_lora_phy_header = 0;
 static bool last_lora_phy_header_valid = false;
+static bool afo_wifi_off = false;          // Afo Wi-Fi uyku yamasi
+#define AFO_WIFI_IDLE_MS 600000UL                // 10 dakika
 #if HAS_BLUETOOTH || HAS_BLE == true
   bool bt_init_ran = false;
 #endif
@@ -398,7 +400,7 @@ void setup() {
     boot_seq();
   #endif
 
-  #if BOARD_MODEL != BOARD_RAK4631 && BOARD_MODEL != BOARD_HELTEC_T114 && BOARD_MODEL != BOARD_TECHO && BOARD_MODEL != BOARD_T3S3 && BOARD_MODEL != BOARD_TBEAM_S_V1 && BOARD_MODEL != BOARD_HELTEC32_V4 && BOARD_MODEL != BOARD_HELTEC32_V3 && BOARD_MODEL != BOARD_TWATCH_S3_PLUS
+  #if BOARD_MODEL != BOARD_RAK4631 && BOARD_MODEL != BOARD_HELTEC_T114 && BOARD_MODEL != BOARD_TECHO && BOARD_MODEL != BOARD_T3S3 && BOARD_MODEL != BOARD_TBEAM_S_V1 && BOARD_MODEL != BOARD_HELTEC32_V4 && BOARD_MODEL != BOARD_HELTEC32_V3 && BOARD_MODEL != BOARD_TWATCH_S3_PLUS && BOARD_MODEL != BOARD_XIAO_S3
     // Some boards need to wait until the hardware UART is set up before booting
     // the full firmware. In the case of the RAK4631, Heltec T114, and Heltec V3,
     // the line below will wait until a serial connection is actually established
@@ -1171,7 +1173,7 @@ void ISR_VECT receive_callback(int packet_size) {
       // contexts. Non-split RNode framing uses a low nibble of 0; split
       // RNode frames are full-size fragments. Raw RNS control/announce
       // frames seen here have a non-zero low nibble and fit in one LoRa frame.
-      if ((header & 0x0F) != 0 && (packet_size + 1) < SINGLE_MTU) {
+      if ((header & 0x0F) != 0 && (packet_size + 1) < SINGLE_MTU && !(isSplitPacket(header) && seq == sequence)) {
         read_len = 0;
         pbuf[read_len++] = header;
         getPacketData(packet_size);
@@ -2643,6 +2645,19 @@ void loop() {
     firewall_state.tcp_connected    = (tcp_interface_ptr && tcp_interface_ptr->isConnected());
     firewall_state.ap_tcp_connected  = (local_tcp_interface_ptr && local_tcp_interface_ptr->isConnected());
     firewall_state.wifi_connected    = wifi_is_connected();
+    // Afo Wi-Fi uyku: 10 dk hic istemci yoksa Wi-Fi'yi kapat, LoRa devam eder
+    {
+      static uint32_t afo_idle_since = 0;
+      { bool afo_var = (wifi_mode == WR_WIFI_AP) ? (WiFi.softAPgetStationNum() > 0) : (local_tcp_interface_ptr && local_tcp_interface_ptr->isConnected()); if (afo_var) afo_idle_since = millis(); }
+      if (afo_idle_since == 0) afo_idle_since = millis();
+      if (!afo_wifi_off && millis() - afo_idle_since > AFO_WIFI_IDLE_MS) {
+        Serial.println("[Afo] 10 dk kimse bagli degil - WiFi kapatiliyor, LoRa role devam ediyor");
+        mdns_service::stop();
+        wifi_remote_stop();
+        firewall_state.wifi_enabled = false;
+        afo_wifi_off = true;
+      }
+    }
   }
 
 #endif
@@ -2857,6 +2872,7 @@ void button_event(uint8_t event, unsigned long duration) {
           sleep_now();
         #endif
       } else {
+        if (afo_wifi_off) { Serial.println("[Afo] Kisa basis - WiFi icin yeniden baslatiliyor"); delay(100); ESP.restart(); }
         display_unblank();
       }
       #else
